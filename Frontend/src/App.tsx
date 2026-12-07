@@ -438,6 +438,9 @@ export default function App() {
           onUpdateDictationLanguage={(lang) =>
             setDictationSettings((prev) => ({ ...prev, language: lang }))
           }
+          onUpdateDictationModel={(modelId) =>
+            setDictationSettings((prev) => ({ ...prev, sttModel: modelId }))
+          }
           dictationStatus={dictationStatus}
           onToggleDictation={toggleDictation}
         />

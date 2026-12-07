@@ -98,7 +98,7 @@ export const DictateButton: React.FC<DictateButtonProps> = ({
             <div className="px-3 py-1.5 border-b border-neutral-100 flex items-center justify-between text-neutral-500">
               <span className="font-semibold text-neutral-700">Dictation Options</span>
               <span className="bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded text-[10px] font-medium uppercase">
-                Browser WebSpeech
+                Sarvam
               </span>
             </div>
 

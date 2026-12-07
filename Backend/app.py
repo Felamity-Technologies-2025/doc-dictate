@@ -91,6 +91,7 @@ app = create_app()
 
 if __name__ == '__main__':
     port = find_free_port()
+    #port = 5000
     print(f"Running on port: {port}")
     logger.info(f"Starting Audio_Transcription Flask backend on http://127.0.0.1:{port}")
     logger.info(f"Data file: {Config.DATABASE_PATH}")

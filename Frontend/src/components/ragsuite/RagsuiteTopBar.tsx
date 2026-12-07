@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChevronDown,
   FileText,
@@ -14,8 +14,15 @@ import {
   Loader2,
   Mic,
 } from 'lucide-react';
-import { DictationSettings, DictationStatus, ExportFormat } from '../../types';
+import { AIModel, DictationSettings, DictationStatus, ExportFormat } from '../../types';
 import { SUPPORTED_LANGUAGES } from '../../utils/punctuation';
+import { ApiService } from '../../services/api';
+
+function formatSeconds(seconds: number): string {
+  if (seconds >= 3600) return `${(seconds / 3600).toFixed(seconds % 3600 ? 1 : 0)} h left`;
+  if (seconds >= 60) return `${Math.floor(seconds / 60)} min left`;
+  return `${seconds} s left`;
+}
 
 interface RagsuiteTopBarProps {
   documentTitle: string;
@@ -31,6 +38,7 @@ interface RagsuiteTopBarProps {
   exportingFormat: ExportFormat | null;
   hasDocumentContent: boolean;
   onUpdateDictationLanguage: (language: string) => void;
+  onUpdateDictationModel: (modelId: string) => void;
   dictationStatus: DictationStatus;
   onToggleDictation: () => void;
 }
@@ -49,12 +57,28 @@ export const RagsuiteTopBar: React.FC<RagsuiteTopBarProps> = ({
   exportingFormat,
   hasDocumentContent,
   onUpdateDictationLanguage,
+  onUpdateDictationModel,
   dictationStatus,
   onToggleDictation,
 }) => {
   const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
   const [dictationMenuOpen, setDictationMenuOpen] = useState(false);
+  const [speechModels, setSpeechModels] = useState<AIModel[] | null>(null);
+  const [speechModelsError, setSpeechModelsError] = useState<string | null>(null);
   const isRecording = dictationStatus === 'listening';
+
+  // Refresh the speech-to-text model list (and remaining quota) each time the menu opens
+  useEffect(() => {
+    if (!dictationMenuOpen) return;
+    let cancelled = false;
+    setSpeechModelsError(null);
+    ApiService.getSpeechModels()
+      .then((models) => !cancelled && setSpeechModels(models))
+      .catch((e) => !cancelled && setSpeechModelsError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [dictationMenuOpen]);
   const isRequesting = dictationStatus === 'requesting-permission';
   const currentLang =
     SUPPORTED_LANGUAGES.find((language) => language.code === dictationSettings.language) ??
@@ -201,8 +225,51 @@ export const RagsuiteTopBar: React.FC<RagsuiteTopBarProps> = ({
                 <div className="px-3 py-1 border-b border-[#1e2c47] flex items-center justify-between text-neutral-400">
                   <span className="font-semibold text-white">Voice Dictation</span>
                   <span className="text-[10px] text-blue-400 uppercase font-mono">
-                    Browser WebSpeech
+                    Sarvam
                   </span>
+                </div>
+                <div className="px-3 py-1.5 text-[10px] font-semibold text-neutral-400 uppercase tracking-wider">
+                  Speech Model
+                </div>
+                <div className="max-h-40 overflow-y-auto border-b border-[#1e2c47] pb-1 mb-1">
+                  {speechModelsError ? (
+                    <div className="px-3 py-1.5 text-red-400">{speechModelsError}</div>
+                  ) : speechModels === null ? (
+                    <div className="px-3 py-1.5 text-neutral-400 flex items-center gap-1.5">
+                      <Loader2 className="w-3 h-3 animate-spin" /> Loading models...
+                    </div>
+                  ) : speechModels.length === 0 ? (
+                    <div className="px-3 py-1.5 text-neutral-400">No speech-to-text models in RAGSUITE</div>
+                  ) : (
+                    [{ model_id: '', model_name: 'Automatic', seconds_remaining: undefined, exceeded: false } as Partial<AIModel>, ...speechModels].map((model) => {
+                      const selected = (dictationSettings.sttModel || '') === model.model_id;
+                      const noQuota = model.model_id !== '' && (model.exceeded || (model.seconds_remaining ?? 0) <= 0);
+                      return (
+                        <button
+                          key={model.model_id || 'auto'}
+                          disabled={noQuota}
+                          onClick={() => {
+                            onUpdateDictationModel(model.model_id || '');
+                            setDictationMenuOpen(false);
+                          }}
+                          className={`w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#1a2842] text-left transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent ${
+                            selected ? 'text-blue-400 bg-blue-950/40 font-medium' : 'text-neutral-300'
+                          }`}
+                          title={model.model_id ? model.model_id : 'Uses the RAGSUITE speech-to-text model with the most time left that can stream live; falls back to pause-based dictation'}
+                        >
+                          <span className="truncate">{model.model_name}</span>
+                          <span className="flex items-center gap-1.5 shrink-0">
+                            {model.model_id && (
+                              <span className={`text-[10px] ${noQuota ? 'text-red-400' : 'text-neutral-500'}`}>
+                                {noQuota ? 'No quota' : formatSeconds(model.seconds_remaining ?? 0)}
+                              </span>
+                            )}
+                            {selected && <Check className="w-3.5 h-3.5 text-blue-400" />}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
                 <div className="px-3 py-1.5 text-[10px] font-semibold text-neutral-400 uppercase tracking-wider">
                   Language ({currentLang.label})

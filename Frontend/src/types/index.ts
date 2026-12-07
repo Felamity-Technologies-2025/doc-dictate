@@ -19,6 +19,8 @@ export type DictationStatus =
 
 export interface DictationSettings {
   language: string;
+  /** Sarvam speech-to-text model id from RAGSUITE; empty = backend default */
+  sttModel: string;
   autoPunctuation: boolean;
   continuous: boolean;
 }
@@ -153,6 +155,9 @@ export interface AIModel {
   logo_url: string;
   supports_vision: boolean;
   thinking_model?: boolean;
+  'speech-to-text'?: boolean;
+  seconds_remaining?: number;
+  total_available_seconds?: number;
   exceeded: boolean;
   remaining: number;
   total: number;

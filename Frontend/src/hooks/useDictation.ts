@@ -3,14 +3,15 @@ import type { Editor } from '@tiptap/react';
 import { DictationSettings, DictationStatus } from '../types';
 import { formatSpokenPunctuation } from '../utils/punctuation';
 import {
-  isBrowserSpeechSupported,
-  BrowserSpeechManager,
+  SarvamSpeechManager,
+  SarvamLiveSpeechManager,
   AudioLevelAnalyzer,
 } from '../services/speechRecognition';
 
 export function useDictation(editor: Editor | null) {
   const [settings, setSettings] = useState<DictationSettings>({
-    language: 'en-US',
+    language: 'en-IN',
+    sttModel: '',
     autoPunctuation: true,
     continuous: true,
   });
@@ -22,7 +23,7 @@ export function useDictation(editor: Editor | null) {
 
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const levelAnalyzerRef = useRef<AudioLevelAnalyzer | null>(null);
-  const browserManagerRef = useRef<BrowserSpeechManager | null>(null);
+  const speechManagerRef = useRef<SarvamSpeechManager | SarvamLiveSpeechManager | null>(null);
 
   // Cleanup helper
   const stopAudioStreams = useCallback(() => {
@@ -54,9 +55,9 @@ export function useDictation(editor: Editor | null) {
 
   // Stop dictation
   const stopDictation = useCallback(() => {
-    if (browserManagerRef.current) {
-      browserManagerRef.current.stop();
-      browserManagerRef.current = null;
+    if (speechManagerRef.current) {
+      speechManagerRef.current.stop();
+      speechManagerRef.current = null;
     }
 
     stopAudioStreams();
@@ -87,33 +88,29 @@ export function useDictation(editor: Editor | null) {
         setAudioLevel(level);
       });
 
-      // 3. Start browser-based speech recognition
-      if (!isBrowserSpeechSupported()) {
-        throw new Error(
-          'Web Speech API is not supported in this browser. Please use a supported browser such as Chrome or Edge.'
-        );
-      }
+      // 3. Start Sarvam Saaras speech-to-text (through RAGSUITE): live streaming, falling back
+      //    to pause-based clips if streaming is unavailable (e.g. no quota for the live model)
+      const onFinal = (finalTranscript: string) => {
+        insertRecognizedText(finalTranscript);
+        setInterimText('');
+      };
+      const onInterim = (interimTranscript: string) => setInterimText(interimTranscript);
+      // Keep recording after a failed clip; the user can stop with the mic button
+      const onError = (err: string) => setErrorMessage(err);
+      const onState = (isListening: boolean) => setStatus(isListening ? 'listening' : 'idle');
 
-      const manager = new BrowserSpeechManager(
-        (finalTranscript) => {
-          insertRecognizedText(finalTranscript);
-          setInterimText('');
-        },
-        (interimTranscript) => {
-          setInterimText(interimTranscript);
-        },
-        (err) => {
-          setErrorMessage(err);
-          setStatus('error');
-          stopAudioStreams();
-        },
-        (isListening) => {
-          setStatus(isListening ? 'listening' : 'idle');
-        }
-      );
+      const startClipFallback = () => {
+        const fallback = new SarvamSpeechManager(onFinal, onInterim, onError, onState);
+        speechManagerRef.current = fallback;
+        fallback.start(stream, settings.language, settings.sttModel);
+      };
 
-      browserManagerRef.current = manager;
-      manager.start(settings.language, settings.continuous);
+      const live = new SarvamLiveSpeechManager(onFinal, onInterim, onError, onState, (reason) => {
+        console.warn('Live transcription unavailable, using pause-based mode:', reason);
+        if (speechManagerRef.current === live && mediaStreamRef.current === stream) startClipFallback();
+      });
+      speechManagerRef.current = live;
+      await live.start(stream, settings.language, settings.sttModel);
     } catch (err: unknown) {
       stopAudioStreams();
       setStatus('error');

@@ -41,11 +41,14 @@ export function formatSpokenPunctuation(rawText: string): string {
 }
 
 export const SUPPORTED_LANGUAGES = [
-  { code: 'en-US', label: 'English (United States)', nativeName: 'English (US)', flag: '🇺🇸' },
   { code: 'en-IN', label: 'English (India)', nativeName: 'English (India)', flag: '🇮🇳' },
-  { code: 'ta-IN', label: 'Tamil (India)', nativeName: 'தமிழ்', flag: '🇮🇳' },
   { code: 'hi-IN', label: 'Hindi (India)', nativeName: 'हिन्दी', flag: '🇮🇳' },
-  { code: 'es-ES', label: 'Spanish (Spain)', nativeName: 'Español', flag: '🇪🇸' },
-  { code: 'fr-FR', label: 'French (France)', nativeName: 'Français', flag: '🇫🇷' },
-  { code: 'de-DE', label: 'German (Germany)', nativeName: 'Deutsch', flag: '🇩🇪' },
+  { code: 'ta-IN', label: 'Tamil (India)', nativeName: 'தமிழ்', flag: '🇮🇳' },
+  { code: 'te-IN', label: 'Telugu (India)', nativeName: 'తెలుగు', flag: '🇮🇳' },
+  { code: 'kn-IN', label: 'Kannada (India)', nativeName: 'ಕನ್ನಡ', flag: '🇮🇳' },
+  { code: 'ml-IN', label: 'Malayalam (India)', nativeName: 'മലയാളം', flag: '🇮🇳' },
+  { code: 'mr-IN', label: 'Marathi (India)', nativeName: 'मराठी', flag: '🇮🇳' },
+  { code: 'bn-IN', label: 'Bengali (India)', nativeName: 'বাংলা', flag: '🇮🇳' },
+  { code: 'gu-IN', label: 'Gujarati (India)', nativeName: 'ગુજરાતી', flag: '🇮🇳' },
+  { code: 'pa-IN', label: 'Punjabi (India)', nativeName: 'ਪੰਜਾਬੀ', flag: '🇮🇳' },
 ];

@@ -4,10 +4,12 @@ import json
 import logging
 import os
 import re
+import threading
+import time
 import uuid
 from urllib.parse import urlsplit
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from config import Config
 
@@ -67,6 +69,239 @@ def load_model():
     except requests.exceptions.RequestException as e:
         logger.error("Failed to load model in RAGSUITE: %s", e)
         return jsonify({"error": str(e)}), 502
+
+# Sarvam Saaras speech-to-text (via RAGSUITE) -------------------------------------------
+
+# Languages Saaras accepts as language_code; anything else is auto-detected.
+SARVAM_LANGUAGES = {
+    "en-IN", "hi-IN", "bn-IN", "gu-IN", "kn-IN", "ml-IN", "mr-IN", "od-IN",
+    "pa-IN", "ta-IN", "te-IN",
+}
+
+
+def _sarvam_language(language):
+    """Sarvam language_code for a BCP-47 tag; English variants map to en-IN, others auto-detect."""
+    if language in SARVAM_LANGUAGES:
+        return language
+    return "en-IN" if language.lower().startswith("en") else None
+
+
+def _stt_models(base, preferred=""):
+    """Speech-to-text model ids offered by RAGSUITE's /api/eligible_models (Sarvam, not exceeded,
+    with seconds left), `preferred` first if given, then the rest by most remaining quota."""
+    resp = requests.get(f"{base}/api/eligible_models", timeout=10)
+    resp.raise_for_status()
+    data = resp.json()
+    models = [m for tier in ("free", "subscription") for m in data.get(tier) or []
+              if m.get("speech-to-text") and not m.get("exceeded")
+              and m.get("model_vendor", "").lower() == "sarvam"
+              and (m.get("seconds_remaining") or 0) > 0]
+    models.sort(key=lambda m: m.get("seconds_remaining", 0), reverse=True)
+    ids = [m["model_id"] for m in models]
+    return [preferred] + [i for i in ids if i != preferred] if preferred else ids
+
+
+@ragsuite_agent_bp.route('/api/speech/transcribe', methods=['POST'])
+def transcribe_speech():
+    """Transcribe one short audio clip (<= 30 s) with Sarvam Saaras through RAGSUITE."""
+    audio = request.files.get("file")
+    if audio is None:
+        return jsonify({"error": "Audio file is required (multipart field 'file')."}), 400
+    language = request.form.get("language", "")
+    language_code = _sarvam_language(language)
+
+    ragsuite_base = Config.RAGSUITE_ENDPOINT.rsplit('/', 2)[0]
+    try:
+        models = _stt_models(ragsuite_base, request.form.get("model", ""))
+    except (requests.exceptions.RequestException, ValueError) as e:
+        logger.error("Could not list RAGSUITE speech-to-text models: %s", e)
+        return jsonify({"error": "Could not reach RAGSUITE. Open the RAGSUITE app and try again."}), 502
+    if not models:
+        return jsonify({"error": "No Sarvam speech-to-text model with remaining quota in RAGSUITE."}), 502
+
+    audio_bytes = audio.read()
+    last_error = "Transcription failed."
+    for model in models:
+        data = {"model": model, "mode": "transcribe"}
+        if language_code:
+            data["language_code"] = language_code
+        try:
+            resp = requests.post(
+                f"{ragsuite_base}/api/sarvam/speech-to-text/",
+                files={"file": (audio.filename or "audio.wav", audio_bytes, audio.mimetype or "audio/wav")},
+                data=data, timeout=60)
+        except requests.exceptions.RequestException as e:
+            logger.error("RAGSUITE speech-to-text request failed: %s", e)
+            return jsonify({"error": "Could not reach RAGSUITE. Open the RAGSUITE app and try again."}), 502
+        if resp.ok:
+            return jsonify({"transcript": (resp.json().get("transcript") or "").strip(), "model": model}), 200
+        try:
+            last_error = resp.json().get("error") or last_error
+        except ValueError:
+            pass
+        logger.warning("Speech-to-text with %s failed (%s): %s", model, resp.status_code, last_error)
+        if resp.status_code not in (402, 429):  # quota problems try the next model; others won't improve
+            break
+    return jsonify({"error": last_error}), 502
+
+
+# Live (streaming) speech-to-text: thin proxies to RAGSUITE's /api/sarvam/live-stt/* routes.
+
+def _live_base():
+    return Config.RAGSUITE_ENDPOINT.rsplit('/', 2)[0] + "/api/sarvam/live-stt"
+
+
+def _ragsuite_unreachable(e):
+    logger.error("RAGSUITE live speech-to-text request failed: %s", e)
+    return jsonify({"error": "Could not reach RAGSUITE. Open the RAGSUITE app and try again."}), 502
+
+
+# Live sessions started here whose event stream is already open (it must be read at once or
+# RAGSUITE drops the session); the frontend's /events request picks it up from here.
+_live_streams = {}
+_live_streams_lock = threading.Lock()
+UNCLAIMED_STREAM_TTL = 30  # seconds
+
+
+def _open_live_session(payload):
+    """
+    Start a RAGSUITE live session and read its events until it has begun.
+    Returns (session_id, upstream, lines, early_events) or raises _LiveStartError.
+    """
+    resp = requests.post(f"{_live_base()}/start", json=payload, timeout=15)
+    body = resp.json() if resp.content else {}
+    if not resp.ok or not body.get("session_id"):
+        raise _LiveStartError(body.get("error") or f"RAGSUITE returned {resp.status_code}", resp.status_code)
+    session_id = body["session_id"]
+    upstream = requests.get(f"{_live_base()}/{session_id}/events", stream=True, timeout=(10, 300))
+    lines = upstream.iter_lines()
+    early = []
+    for line in lines:
+        if not line:
+            continue
+        early.append(line)
+        event = json.loads(line)
+        if event.get("event") == "session.begin":
+            return session_id, upstream, lines, early
+        if event.get("event") == "error" and event.get("is_fatal"):
+            upstream.close()
+            raise _LiveStartError(event.get("message") or "Live session failed",
+                                  event.get("status_code") or 502, event.get("code"))
+    upstream.close()
+    raise _LiveStartError("Live session ended before it began", 502)
+
+
+class _LiveStartError(Exception):
+    def __init__(self, message, status=502, code=None):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+def _drop_unclaimed_streams():
+    now = time.time()
+    with _live_streams_lock:
+        stale = [sid for sid, s in _live_streams.items() if now - s["opened"] > UNCLAIMED_STREAM_TTL]
+        for sid in stale:
+            stream = _live_streams.pop(sid)
+            stream["upstream"].close()
+            try:
+                requests.post(f"{_live_base()}/{sid}/stop", timeout=5)
+            except requests.exceptions.RequestException:
+                pass
+
+
+@ragsuite_agent_bp.route('/api/speech/live/start', methods=['POST'])
+def live_speech_start():
+    """
+    Start a live session. With "model" that model is used; without it the speech-to-text models
+    RAGSUITE lists are tried, most remaining quota first, until one starts (not every model can
+    stream, and that is only known by trying).
+    """
+    body = request.get_json(silent=True) or {}
+    _drop_unclaimed_streams()
+    ragsuite_base = Config.RAGSUITE_ENDPOINT.rsplit('/', 2)[0]
+    requested = body.get("model") or ""
+    if requested:
+        candidates = [requested]
+    else:
+        try:
+            candidates = _stt_models(ragsuite_base)
+        except (requests.exceptions.RequestException, ValueError) as e:
+            return _ragsuite_unreachable(e)
+        if not candidates:
+            return jsonify({"error": "No Sarvam speech-to-text model with remaining quota in RAGSUITE."}), 402
+
+    payload = {
+        "language_code": _sarvam_language(body.get("language", "")) or "auto",
+        "encoding": "linear16",
+        "sample_rate": 16000,
+    }
+    last_error = _LiveStartError("No speech-to-text model could start a live session.", 502)
+    for model in candidates:
+        try:
+            session_id, upstream, lines, early = _open_live_session({**payload, "model": model})
+        except requests.exceptions.RequestException as e:
+            return _ragsuite_unreachable(e)
+        except (ValueError, _LiveStartError) as e:
+            last_error = e if isinstance(e, _LiveStartError) else _LiveStartError(str(e))
+            logger.info("Live speech-to-text with %s unavailable: %s", model, e)
+            if last_error.code not in (None, "insufficient_quota", "invalid_config") and last_error.status not in (400, 402, 429):
+                break
+            continue
+        with _live_streams_lock:
+            _live_streams[session_id] = {"upstream": upstream, "lines": lines, "early": early, "opened": time.time()}
+        logger.info("Live speech-to-text session %s started with %s", session_id, model)
+        return jsonify({"session_id": session_id, "model": model}), 200
+    return jsonify({"error": str(last_error), "code": last_error.code}), last_error.status
+
+
+@ragsuite_agent_bp.route('/api/speech/live/<session_id>/events', methods=['GET'])
+def live_speech_events(session_id):
+    with _live_streams_lock:
+        stream = _live_streams.pop(session_id, None)
+    if stream is None:
+        return jsonify({"error": "Unknown or finished session"}), 404
+    upstream = stream["upstream"]
+
+    def relay():
+        try:
+            for line in stream["early"]:
+                yield line + b"\n"
+            for line in stream["lines"]:
+                if line:
+                    yield line + b"\n"
+        except requests.exceptions.RequestException as e:
+            logger.error("Live speech event stream broke: %s", e)
+            yield (json.dumps({"event": "error", "code": "stream_broken", "is_fatal": True,
+                               "message": "Lost connection to RAGSUITE."}) + "\n").encode()
+        finally:
+            upstream.close()
+
+    return Response(stream_with_context(relay()), status=200,
+                    content_type="text/plain", headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"})
+
+
+@ragsuite_agent_bp.route('/api/speech/live/<session_id>/audio', methods=['POST'])
+def live_speech_audio(session_id):
+    try:
+        resp = requests.post(f"{_live_base()}/{session_id}/audio", data=request.get_data(),
+                             headers={"Content-Type": "application/octet-stream"}, timeout=15)
+    except requests.exceptions.RequestException as e:
+        return _ragsuite_unreachable(e)
+    return Response(resp.content, status=resp.status_code, content_type="application/json")
+
+
+@ragsuite_agent_bp.route('/api/speech/live/<session_id>/<action>', methods=['POST'])
+def live_speech_control(session_id, action):
+    if action not in ("end", "stop"):
+        return jsonify({"error": "Unknown action"}), 404
+    try:
+        resp = requests.post(f"{_live_base()}/{session_id}/{action}", timeout=15)
+    except requests.exceptions.RequestException as e:
+        return _ragsuite_unreachable(e)
+    return Response(resp.content, status=resp.status_code, content_type="application/json")
+
 
 class RagsuiteAgentClient:
     def __init__(self, endpoint="http://localhost:5641/query-data/HOME"):

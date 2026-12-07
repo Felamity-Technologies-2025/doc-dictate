@@ -2,7 +2,6 @@ import React from 'react';
 import { X, Mic, Globe, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { DictationSettings } from '../../types';
 import { SUPPORTED_LANGUAGES } from '../../utils/punctuation';
-import { isBrowserSpeechSupported } from '../../services/speechRecognition';
 
 interface DictationSettingsModalProps {
   isOpen: boolean;
@@ -18,7 +17,6 @@ export const DictationSettingsModal: React.FC<DictationSettingsModalProps> = ({
   onSaveSettings,
 }) => {
   const [localSettings, setLocalSettings] = React.useState<DictationSettings>(settings);
-  const browserSupported = isBrowserSpeechSupported();
 
   React.useEffect(() => {
     setLocalSettings(settings);
@@ -58,17 +56,12 @@ export const DictationSettingsModal: React.FC<DictationSettingsModalProps> = ({
             </label>
             <div className="p-3 rounded-lg border border-blue-500 bg-blue-950/40 ring-1 ring-blue-500/50">
               <div className="flex items-center justify-between mb-1">
-                <span className="font-medium text-white">Browser Web Speech (default)</span>
+                <span className="font-medium text-white">Sarvam Saaras (via RAGSUITE)</span>
                 <CheckCircle2 className="w-4 h-4 text-blue-400" />
               </div>
               <p className="text-[11px] text-neutral-400 leading-relaxed">
-                Real-time continuous voice typing with instant streaming directly into the document.
+                Speech is transcribed by Sarvam Saaras through the RAGSUITE app, which must be running. Text appears after each pause.
               </p>
-              {!browserSupported && (
-                <span className="inline-block mt-1.5 text-[10px] text-red-400 font-medium">
-                  (Not supported in current browser)
-                </span>
-              )}
             </div>
           </div>
 

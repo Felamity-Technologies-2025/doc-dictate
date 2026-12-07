@@ -48,7 +48,7 @@ export const EditorStatusBar: React.FC<EditorStatusBarProps> = ({
         {dictationStatus === 'listening' && (
           <span className="flex items-center gap-1 text-red-200 bg-red-800/60 px-2 py-0.5 rounded text-[10px] animate-pulse">
             <Mic className="w-3 h-3 text-red-300" />
-            <span>Voice Dictation Active (Browser WebSpeech)</span>
+            <span>Voice Dictation Active (Sarvam)</span>
           </span>
         )}
       </div>

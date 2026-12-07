@@ -11,7 +11,7 @@ import {
   EligibleModelsResponse,
 } from '../types';
 
-const API_BASE = '';
+const API_BASE = ''; // TODO: make this configurable
 
 /** URL of a picture extracted from a template (logos, banners...) */
 export function templateImageUrl(templateId: string, imageId: string): string {
@@ -270,6 +270,12 @@ export class ApiService {
     const free = (data.free || []).map((m) => ({ ...m, tier: 'free' as const }));
     const subscription = (data.subscription || []).map((m) => ({ ...m, tier: 'subscription' as const }));
     return [...free, ...subscription];
+  }
+
+  /** Speech-to-text models RAGSUITE offers (Sarvam Saaras), with remaining seconds */
+  static async getSpeechModels(): Promise<AIModel[]> {
+    const models = await ApiService.getEligibleModels();
+    return models.filter((m) => m['speech-to-text']);
   }
 
   /** Load / select an AI model in RAGSUITE for template extraction */
