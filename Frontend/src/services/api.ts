@@ -259,7 +259,7 @@ export class ApiService {
 
   /** Fetch the list of eligible AI models from RAGSUITE */
   static async getEligibleModels(): Promise<AIModel[]> {
-    const response = await fetch(`${API_BASE}/api/eligible_models`, {
+    const response = await fetch(`http://localhost:5641/api/eligible_models`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
     });
@@ -280,7 +280,7 @@ export class ApiService {
 
   /** Load / select an AI model in RAGSUITE for template extraction */
   static async loadModel(model: { model_id: string; vendor: string; supports_vision: boolean }): Promise<{ message: string }> {
-    const data = await requestJson<{ message: string }>(`/api/models/load`, {
+    const data = await requestJson<{ message: string }>(`http://localhost:5641/api/models/load`, {
       method: 'POST',
       body: JSON.stringify(model),
     });

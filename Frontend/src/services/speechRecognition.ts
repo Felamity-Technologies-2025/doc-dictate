@@ -1,5 +1,35 @@
 const API_BASE = ''; // keep in sync with services/api.ts
 
+declare global {
+  interface Window {
+    /** Bridge exposed by the Electron (RAGSUITE) preload script; absent in a plain browser */
+    electron?: {
+      requestMicAccess?: () => Promise<boolean>;
+    };
+  }
+}
+
+export const MIC_DENIED_MESSAGE =
+  'Microphone access denied. Enable it in System Settings → Privacy & Security → Microphone.';
+
+/**
+ * Open the microphone. Inside Electron the OS-level permission is requested through the
+ * preload bridge first; in a plain browser getUserMedia shows its own prompt.
+ */
+export async function requestMicrophone(): Promise<MediaStream> {
+  if (window.electron?.requestMicAccess) {
+    const ok = await window.electron.requestMicAccess();
+    if (!ok) throw new Error(MIC_DENIED_MESSAGE);
+  }
+  return navigator.mediaDevices.getUserMedia({
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+  });
+}
+
 const TARGET_RATE = 16000;
 const SPEECH_LEVEL = 0.012; // RMS above this counts as speech
 const SILENCE_END_MS = 700; // pause that ends an utterance

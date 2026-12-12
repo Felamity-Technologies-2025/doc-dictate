@@ -6,6 +6,8 @@ import {
   SarvamSpeechManager,
   SarvamLiveSpeechManager,
   AudioLevelAnalyzer,
+  requestMicrophone,
+  MIC_DENIED_MESSAGE,
 } from '../services/speechRecognition';
 
 export function useDictation(editor: Editor | null) {
@@ -71,14 +73,8 @@ export function useDictation(editor: Editor | null) {
     setStatus('requesting-permission');
 
     try {
-      // 1. Request microphone permission
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
+      // 1. Request microphone permission (through Electron when running inside RAGSUITE)
+      const stream = await requestMicrophone();
       mediaStreamRef.current = stream;
 
       // 2. Start audio visualizer level analyzer
@@ -115,10 +111,13 @@ export function useDictation(editor: Editor | null) {
       stopAudioStreams();
       setStatus('error');
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('Permission denied') || msg.includes('not-allowed')) {
-        setErrorMessage(
-          'Microphone permission denied. Please allow microphone access in your browser or iframe permissions to dictate.'
-        );
+      const denied =
+        msg === MIC_DENIED_MESSAGE ||
+        (err instanceof DOMException && err.name === 'NotAllowedError') ||
+        msg.includes('Permission denied') ||
+        msg.includes('not-allowed');
+      if (denied) {
+        setErrorMessage(MIC_DENIED_MESSAGE);
       } else {
         setErrorMessage(`Microphone error: ${msg}`);
       }
