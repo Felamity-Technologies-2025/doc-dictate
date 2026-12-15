@@ -1,3 +1,4 @@
+#doc-dictate/Backend/services/pdf_service.py
 """
 PDF reading for template extraction: text layer extraction, with page
 images rendered for pages that have no usable text (scanned PDFs) so they

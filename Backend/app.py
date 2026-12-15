@@ -1,3 +1,4 @@
+#doc-dictate/Backend/app.py
 import os
 import sys
 import logging
@@ -10,7 +11,6 @@ from ragsuite_agent_client import ragsuite_agent_bp
 from routes.documents import documents_bp
 from routes.templates import templates_bp
 from services.template_extraction_service import get_llm_client
-
 
 # Configure structured logging
 logging.basicConfig(
